@@ -2,27 +2,26 @@ import AppKit
 import Foundation
 
 extension AppControl {
-    func setRecordingPreferences(_ args: ControlArguments) throws {
+    /// Changes any subset of the output and interface settings as one operation.
+    /// Every argument is validated, and the only fallible change (the save location) is
+    /// applied first, so a rejected call leaves every setting as it was.
+    func updateSettings(_ args: ControlArguments) throws {
         let audio = try args.bool("saves_audio")
         let folder = try args.bool("opens_folder_on_stop")
-        guard audio != nil || folder != nil else { throw args.invalid("preferences") }
-        // 모두 검사한 다음 저장한다. 일부만 저장한 뒤 실패로 응답하지 않는다.
+        let changesRoot = args.values["transcript_root"] != nil
+        let root = changesRoot ? try args.nullableString("transcript_root") : nil
+        let language: AppLanguage? = args.values["interface_language"] == nil
+            ? nil : try args.requiredEnum("interface_language")
+        guard audio != nil || folder != nil || changesRoot || language != nil else { throw args.invalid("settings") }
+        if let root, !root.hasPrefix("/") { throw args.invalid("transcript_root") }
         if audio != nil, recorder.state.isBusy { throw busyError }
-        if let audio { recorder.savesAudio = audio }
-        if let folder { recorder.opensFolderOnStop = folder }
-    }
-
-    func setTranscriptRoot(_ args: ControlArguments) throws {
-        let path = try args.nullableString("path")
-        if let path, !path.hasPrefix("/") { throw args.invalid("path") }
-        if let error = recorder.chooseTranscriptRoot(path.map { URL(filePath: $0, directoryHint: .isDirectory) }) {
+        if changesRoot,
+           let error = recorder.chooseTranscriptRoot(root.map { URL(filePath: $0, directoryHint: .isDirectory) }) {
             throw ControlError(error, error)
         }
-    }
-
-    func setInterfaceLanguage(_ args: ControlArguments) throws {
-        let language: AppLanguage = try args.requiredEnum("language")
-        languageSettings.update(to: language)
+        if let audio { recorder.savesAudio = audio }
+        if let folder { recorder.opensFolderOnStop = folder }
+        if let language { languageSettings.update(to: language) }
     }
 
     func selectAudioDevice(_ args: ControlArguments) async throws {
@@ -33,7 +32,7 @@ extension AppControl {
         let uid = try args.nullableString("uid")
         if let uid, !recorder.availableDevices(for: change).contains(where: { $0.uid == uid }) {
             throw ControlError("해당 소스에 사용할 수 없는 장치입니다. 장치 목록을 다시 확인해 주세요.",
-                               "Device is unavailable for this source. Refresh list_audio_devices.")
+                               "Device is unavailable for this source. Refresh the list with get_app_status include audio_devices.")
         }
         await recorder.selectCaptureDevice(uid, for: change)
         try throwRecorderFailure()

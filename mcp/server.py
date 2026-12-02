@@ -41,7 +41,7 @@ class TranscriptionResult(BaseModel):
 
 mcp = FastMCP("Scribird", instructions=(
     "Control the running Scribird app and read saved sessions on this Mac. "
-    "Use get_app_status/get_settings before changes. Live language auto means Korean + English. "
+    "Use get_app_status (include settings) before changes. Live language auto means Korean + English. "
     "Transcribe local audio or video files on macOS 26 using SpeechAnalyzer or Qwen3 MLX. "
     "No audio uploads. File speakers are unknown; this tool does not diarize."
 ))

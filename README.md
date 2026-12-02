@@ -149,7 +149,7 @@ identifier.
 ### Control Scribird through MCP
 
 MCP (Model Context Protocol) lets an agent call Scribird's recording, settings and
-transcript functions. The local server exposes **23 tools**. Live controls use the
+transcript functions. The local server exposes **18 tools**. Live controls use the
 running app's recorder and settings, so changes also appear in its interface.
 
 Build and launch the current app as described in [From source](#from-source), then
@@ -189,7 +189,8 @@ opt-in workflow described below.
 
 To record a live meeting using both Korean and English:
 
-1. Call `launch_app` if needed, then `get_speech_models`. If a required model is
+1. Call `launch_app` if needed, then `get_app_status` with
+   `{"include":["speech_models"]}`. If a required model is
    missing, call `install_speech_model` and poll until installation finishes.
 2. Call `start_recording` with `{"language":"auto"}`. Here **`auto` means Korean +
    English together** and requires both models. The other choices are `korean` and
@@ -199,9 +200,10 @@ To record a live meeting using both Korean and English:
 4. Call `stop_recording` to finalize the files. Its response identifies the saved
    session, which you can inspect with `read_session`.
 
-`set_interface_language` changes screen text only. Audio-retention and output-folder
-settings are locked during startup, recording and finalization; the meeting language
-can change during recording.
+`update_settings` changes several settings in one call and applies none of them if
+any is rejected. Its `interface_language` changes screen text only. Audio-retention
+and output-folder settings are locked during startup, recording and finalization; the
+meeting language can change during recording.
 File transcription accepts one language per file, `english` or `korean`, and does not
 use live `auto` mode.
 

@@ -1,6 +1,6 @@
 [project]
 name = "scribird-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local audio file transcription through Scribird and macOS Speech"
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.12,<2"]

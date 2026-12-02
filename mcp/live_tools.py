@@ -14,6 +14,15 @@ from pydantic import Field
 from app_client import AppUnavailable, control_request
 
 
+# get_app_status include section -> (result key, app read command). The app keeps these
+# reads as separate commands, so a newer adapter still works with an older running app.
+STATUS_SECTIONS = {
+    "settings": ("settings", "get_settings"),
+    "audio_devices": ("audioDevices", "list_audio_devices"),
+    "speech_models": ("speechModels", "get_speech_models"),
+}
+
+
 def register_live_tools(mcp: FastMCP, executable_path) -> None:
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
     change = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -49,12 +58,24 @@ def register_live_tools(mcp: FastMCP, executable_path) -> None:
         raise AppUnavailable("Scribird launched but its control socket did not appear. An older running copy may need to be quit and the updated bundle reopened.")
 
     @mcp.tool(annotations=read)
-    async def get_app_status() -> dict[str, Any]:
+    async def get_app_status(
+        include: list[Literal["settings", "audio_devices", "speech_models"]] | None = None,
+    ) -> dict[str, Any]:
         """Read recording state, actual language, active sources/meters, warnings, paths,
         pending MCP operation, update-check result and the app's supported commands.
         'auto' means Korean + English together. Reading does not start recording.
+        include adds sections from the same app: settings (engine, meeting/interface
+        language, output roots and lock, audio saving, open-folder preference, shortcuts
+        and their errors), audio_devices (direction-filtered microphone/system devices
+        with stable UIDs, pinned/default UIDs and fallback status) and speech_models
+        (refreshed English/Korean SpeechAnalyzer install states and errors plus available
+        live language modes; never downloads).
         """
-        return await control_request("get_app_status")
+        status = await control_request("get_app_status")
+        for section in dict.fromkeys(include or []):
+            key, command = STATUS_SECTIONS[section]
+            status[key] = await control_request(command)
+        return status
 
     @mcp.tool(annotations=action)
     async def start_recording(language: Literal["english", "korean", "auto"] | None = None) -> dict[str, Any]:
@@ -113,73 +134,57 @@ def register_live_tools(mcp: FastMCP, executable_path) -> None:
         """
         return await control_request("get_live_transcript", {"include_partial": include_partial, "offset": offset, "limit": limit})
 
-    @mcp.tool(annotations=read)
-    async def get_settings() -> dict[str, Any]:
-        """Read actual app settings: meeting/interface language, output root, audio
-        saving, open-folder preference, output locks and all three shortcuts.
-        """
-        return await control_request("get_settings")
-
     @mcp.tool(annotations=change)
-    async def set_recording_preferences(saves_audio: bool | None = None, opens_folder_on_stop: bool | None = None) -> dict[str, Any]:
-        """Save audio-retention and/or Finder-opening preferences. saves_audio may
-        change only while idle/failed; opens_folder_on_stop may change during recording.
-        A rejected combination changes neither setting. Omitted values are preserved.
+    async def update_settings(
+        saves_audio: bool | None = None,
+        opens_folder_on_stop: bool | None = None,
+        transcript_root: str | None = None,
+        reset_transcript_root: bool = False,
+        interface_language: Literal["english", "korean"] | None = None,
+    ) -> dict[str, Any]:
+        """Change one or more settings in one call; omitted values are preserved and a
+        rejected call changes none of them. saves_audio and the save folder change only
+        while idle/failed; opens_folder_on_stop and interface_language may change during
+        recording. transcript_root is an absolute local path (or ~) for future live
+        recordings; reset_transcript_root=true restores the default instead. Existing
+        recordings never move. If the folder later becomes unusable, recording uses the
+        default folder with a warning and keeps the choice. interface_language changes
+        display text only, not the meeting language or the archive's English labels.
+        Returns the resulting settings.
         """
-        arguments = {k: v for k, v in {"saves_audio": saves_audio, "opens_folder_on_stop": opens_folder_on_stop}.items() if v is not None}
-        return await control_request("set_recording_preferences", arguments)
-
-    @mcp.tool(annotations=change)
-    async def set_transcript_root(path: str | None) -> dict[str, Any]:
-        """Choose the folder for future live recordings, or null to restore default.
-        Accepts an absolute local path or ~; only allowed while idle/failed. Does
-        not move existing recordings. If the folder later becomes unusable, live
-        recording uses the default folder and reports a warning while keeping the choice.
-        """
-        if path is not None:
-            expanded = Path(path).expanduser()
+        arguments: dict[str, Any] = {key: value for key, value in {
+            "saves_audio": saves_audio, "opens_folder_on_stop": opens_folder_on_stop,
+            "interface_language": interface_language}.items() if value is not None}
+        if reset_transcript_root:
+            if transcript_root is not None:
+                raise ValueError("Pass transcript_root or reset_transcript_root, not both.")
+            arguments["transcript_root"] = None
+        elif transcript_root is not None:
+            expanded = Path(transcript_root).expanduser()
             if not expanded.is_absolute():
-                raise ValueError("path must be absolute, or null for the default folder.")
-            path = str(expanded)
-        return await control_request("set_transcript_root", {"path": path})
-
-    @mcp.tool(annotations=change)
-    async def set_interface_language(language: Literal["english", "korean"]) -> dict[str, Any]:
-        """Change the app's display language immediately. Does not change the meeting's
-        recognition language or the archive's fixed English headings/speaker labels.
-        """
-        return await control_request("set_interface_language", {"language": language})
-
-    @mcp.tool(annotations=read)
-    async def list_audio_devices() -> dict[str, Any]:
-        """List direction-filtered microphone/system devices with stable UIDs,
-        selected/default UIDs and missing-device fallback status. Does not change
-        the Mac's default devices. Pass a listed UID to select_audio_device.
-        """
-        return await control_request("list_audio_devices")
+                raise ValueError("transcript_root must be an absolute local path.")
+            arguments["transcript_root"] = str(expanded)
+        if not arguments:
+            raise ValueError("Pass at least one setting to change.")
+        return await control_request("update_settings", arguments)
 
     @mcp.tool(annotations=change)
     async def select_audio_device(source: Literal["microphone", "system"], uid: str | None) -> dict[str, Any]:
-        """Pin Scribird's capture source to a listed device UID, or null to follow
-        the system default. May reconnect only that source during recording without
-        rotating the session. Does not alter macOS default audio devices. Inspect
-        activeSources/warnings afterward; reconnect failures can disable one source.
+        """Pin Scribird's capture source to a device UID from get_app_status with
+        include=["audio_devices"], or null to follow the system default. May reconnect
+        only that source during recording without rotating the session. Does not alter
+        macOS default audio devices. Inspect activeSources/warnings afterward; reconnect
+        failures can disable one source.
         """
         return await control_request("select_audio_device", {"source": source, "uid": uid})
-
-    @mcp.tool(annotations=read)
-    async def get_speech_models() -> dict[str, Any]:
-        """Refresh installed English/Korean SpeechAnalyzer models and available live
-        language modes. Also poll installation states and errors. Does not download.
-        """
-        return await control_request("get_speech_models")
 
     @mcp.tool(annotations=external)
     async def install_speech_model(language: Literal["english", "korean"]) -> dict[str, Any]:
         """Request a macOS speech-model download for the selected language. Returns
-        immediately; poll get_speech_models until installed or failed. Does not start
-        recording or change the current meeting language. This is an explicit network
-        download request; audio and transcripts are not uploaded. Qwen is separate.
+        immediately; poll get_app_status with include=["speech_models"] until installed
+        or failed. Does not start recording or change the current meeting language.
+        This is an explicit network download request; audio and transcripts are not
+        uploaded. Qwen is separate.
         """
         return await control_request("install_speech_model", {"language": language})
 
@@ -194,7 +199,7 @@ def register_live_tools(mcp: FastMCP, executable_path) -> None:
         reset=true with no key_code/modifiers. Must include command/option/control;
         conflicts with another Scribird shortcut are rejected. Transcript-window
         shortcut is global; settings/mute shortcuts act only while Scribird has focus.
-        Read get_settings for the saved combination and errors.
+        The result is the saved settings, including the combination and any errors.
         """
         args = {"slot": slot, "reset": reset}
         if key_code is not None:

@@ -1,7 +1,7 @@
 # Scribird MCP control
 
 The local MCP (Model Context Protocol) server exposes live recording, settings,
-transcript access and audio-file transcription. It has 23 tools. Live meeting
+transcript access and audio-file transcription. It has 18 tools. Live meeting
 languages are `english`, `korean` and `auto` (**Korean + English together**).
 File imports remain single-language: `english` or `korean`.
 
@@ -50,7 +50,7 @@ and the newly built bundle reopened before live controls are available.
 | Tool | Behavior |
 |---|---|
 | `launch_app` | Launch the configured bundle in the background; does not record. |
-| `get_app_status` | Read actual recording engine/language/state, sources, meters, input-loss warnings, paths, pending command and update status. |
+| `get_app_status` | Read actual recording engine/language/state, sources, meters, input-loss warnings, paths, pending command and update status. Optional `include` adds `settings`, `audio_devices` and/or `speech_models` sections (result keys `settings`, `audioDevices`, `speechModels`). |
 | `show_window` | Show `transcript`, `settings` or `file_transcription`; this explicit action may focus Scribird. |
 | `dismiss_error` | Clear the failed recording state without deleting output or retrying. |
 
@@ -91,11 +91,11 @@ is separate and is not invoked by these tools.
 | `start_new_session` | Rotate archives while capture continues. While idle, clear displayed text only. Same-second folder collisions receive a unique suffix; old files remain intact. |
 | `set_microphone_muted` | Explicit `muted` boolean; excludes microphone audio from transcription and saved audio while system capture continues. Requires an active microphone. |
 
-For a bilingual meeting, call `get_speech_models`, install a missing model if needed,
+For a bilingual meeting, read `get_app_status` with `include: ["speech_models"]`, install a missing model if needed,
 then start with `{"language":"auto"}`. During recording,
 `set_recording_language({"language":"korean"})` narrows recognition while keeping the
 same session folder, audio files and capture paths. The app saves pending text before
-removing a language's transcriber. `set_interface_language` only changes screen text.
+removing a language's transcriber. `interface_language` in `update_settings` only changes screen text.
 
 ```mermaid
 sequenceDiagram
@@ -124,10 +124,9 @@ for decibels; recording state alone is not proof that both sources have audio.
 
 | Tool | Inputs and restrictions |
 |---|---|
-| `get_settings` | Read the live engine and effective settings, selected/effective output roots, lock state and shortcuts. |
-| `set_recording_preferences` | Optional `saves_audio`, `opens_folder_on_stop`. Audio retention changes only while idle/failed; folder opening can change during recording. Invalid combinations change neither value. |
-| `set_transcript_root` | Absolute `path` (or `~`), `null` restores default. Applies to future recordings, only while idle/failed; existing files never move. |
-| `set_interface_language` / `set_keyboard_shortcut` | Interface: `english` or `korean`. Shortcut: `slot`, physical `key_code`, `modifiers`, or `reset=true`. |
+| `get_app_status` with `include: ["settings"]` | Read the live engine and effective settings, selected/effective output roots, lock state and shortcuts. |
+| `update_settings` | Any of `saves_audio`, `opens_folder_on_stop`, `transcript_root` (absolute path or `~`), `reset_transcript_root=true` (restore the default) and `interface_language` (`english` or `korean`); omitted values are preserved. Audio retention and the save folder change only while idle/failed; folder opening and interface language can change during recording. The app validates every value before applying any, so a rejected call changes none of them. The folder applies to future recordings; existing files never move. |
+| `set_keyboard_shortcut` | `slot`, physical `key_code`, `modifiers`, or `reset=true`. |
 
 Shortcut slots are `transcript_window`, `settings_window` and `microphone_mute`.
 Allowed modifiers are `command`, `option`, `control`, `shift`; at least one of the
@@ -145,9 +144,9 @@ contract, described in the file-transcription guide.
 
 | Tool | Inputs and behavior |
 |---|---|
-| `list_audio_devices` | Direction-filtered device names and stable UIDs, pinned/default selections and fallback status. |
+| `get_app_status` with `include: ["audio_devices"]` | Direction-filtered device names and stable UIDs, pinned/default selections and fallback status. |
 | `select_audio_device` | `source`: `microphone` or `system`; listed `uid`, or `null` to follow the system default. Reconnects only that source. |
-| `get_speech_models` / `install_speech_model` | Read availability; request English/Korean installation and poll until `installed` or `failed`. `auto` requires both models and is not an installable model itself. |
+| `get_app_status` with `include: ["speech_models"]` / `install_speech_model` | Read availability; request English/Korean installation and poll until `installed` or `failed`. `auto` requires both models and is not an installable model itself. |
 | `check_for_updates` | Start one release lookup and poll `get_app_status.updates`. |
 
 Selecting a device does not change macOS defaults. A pinned device that disappears

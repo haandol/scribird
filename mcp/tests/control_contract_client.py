@@ -19,7 +19,7 @@ async def main():
         async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=10)) as client:
             await client.initialize()
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            assert len(tools) == 23, list(tools)
+            assert len(tools) == 18, list(tools)
             assert tools["set_recording_language"].inputSchema["properties"]["language"]["enum"] == ["english", "korean", "auto"]
 
             async def call(name, args=None, error=False):
@@ -29,22 +29,25 @@ async def main():
 
             initial = await call("get_app_status")
             assert initial["state"] == "idle"
-            assert set(initial["commands"]) == set(tools) - {"transcribe_audio", "launch_app", "list_sessions", "read_session"}
-            assert set((await call("get_speech_models"))["availableLanguages"]) == {"english", "korean", "auto"}
-            await call("set_recording_preferences", {"saves_audio": False, "opens_folder_on_stop": False})
-            await call("set_transcript_root", {"path": root})
+            # The app keeps the section reads that get_app_status(include) composes.
+            assert set(initial["commands"]) == (set(tools) - {"transcribe_audio", "launch_app", "list_sessions", "read_session"}
+                                                | {"get_settings", "list_audio_devices", "get_speech_models"})
+            sections = await call("get_app_status", {"include": ["settings", "audio_devices", "speech_models"]})
+            assert set(sections["speechModels"]["availableLanguages"]) == {"english", "korean", "auto"}
+            assert {"microphone", "system"} <= set(sections["audioDevices"])
+            await call("update_settings", {"saves_audio": False, "opens_folder_on_stop": False, "transcript_root": root})
+            assert (await call("get_app_status", {"include": ["settings"]}))["settings"]["chosenTranscriptRoot"] == root
             started = await call("start_recording", {"language": "auto"})
             first = started["currentSessionDirectory"]
             assert started["language"] == "auto" and started["state"] == "recording"
             for language in ("korean", "english", "auto"):
                 result = await call("set_recording_language", {"language": language})
                 assert result["language"] == language and result["currentSessionDirectory"] == first
-            await call("set_transcript_root", {"path": root}, error=True)
-            await call("set_recording_preferences", {"saves_audio": True}, error=True)
+            await call("update_settings", {"transcript_root": root}, error=True)
+            await call("update_settings", {"saves_audio": True}, error=True)
             await call("set_recording_language", {"language": "japanese"}, error=True)
             await call("get_live_transcript", {"limit": -1}, error=True)
             await call("get_live_transcript")
-            await call("list_audio_devices")
             await call("select_audio_device", {"source": "microphone", "uid": "missing-uid"}, error=True)
             rotated = await call("start_new_session")
             assert rotated["currentSessionDirectory"] != first

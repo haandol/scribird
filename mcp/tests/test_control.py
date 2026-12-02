@@ -39,9 +39,9 @@ class LiveTransportTests(unittest.IsolatedAsyncioTestCase):
             writer.close()
 
         await self.host(reply)
-        result = await app_client.control_request("set_transcript_root", {"path": "/tmp/회의 $(literal)"})
+        result = await app_client.control_request("update_settings", {"transcript_root": "/tmp/회의 $(literal)"})
         self.assertEqual(result, {"state": "recording"})
-        self.assertEqual(captured[0]["arguments"]["path"], "/tmp/회의 $(literal)")
+        self.assertEqual(captured[0]["arguments"]["transcript_root"], "/tmp/회의 $(literal)")
 
     async def test_server_error_propagates_and_is_not_retried(self):
         requests = []
@@ -103,16 +103,66 @@ class LiveTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tools_have_languages_bounds_and_correct_network_hints(self):
         tools = {tool.name: tool for tool in await server.mcp.list_tools()}
-        self.assertEqual(len(tools), 23)
+        self.assertEqual(len(tools), 18)
         language = tools["set_recording_language"].inputSchema["properties"]["language"]
         self.assertEqual(language["enum"], ["english", "korean", "auto"])
         self.assertTrue(tools["get_app_status"].annotations.readOnlyHint)
         self.assertFalse(tools["start_new_session"].annotations.idempotentHint)
         for name in ("launch_app", "install_speech_model", "check_for_updates", "transcribe_audio"):
             self.assertTrue(tools[name].annotations.openWorldHint, name)
-        for name in ("get_settings", "set_recording_language", "list_sessions", "read_session"):
+        for name in ("update_settings", "set_recording_language", "list_sessions", "read_session"):
             self.assertFalse(tools[name].annotations.openWorldHint, name)
         self.assertEqual(tools["get_live_transcript"].inputSchema["properties"]["limit"]["maximum"], 1000)
+
+
+class MergedToolTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.requests = []
+
+        async def fake(command, arguments=None, timeout=30):
+            self.requests.append((command, arguments))
+            return {"command": command}
+
+        patcher = patch("live_tools.control_request", fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def call(self, name, args):
+        _, result = await server.mcp.call_tool(name, args)
+        return result
+
+    async def test_status_reads_only_the_requested_sections_once(self):
+        self.assertEqual(await self.call("get_app_status", {}), {"command": "get_app_status"})
+        self.assertEqual(self.requests, [("get_app_status", None)])
+        self.requests.clear()
+        result = await self.call("get_app_status", {"include": ["speech_models", "settings", "speech_models"]})
+        self.assertEqual([command for command, _ in self.requests],
+                         ["get_app_status", "get_speech_models", "get_settings"])
+        self.assertEqual(result["speechModels"], {"command": "get_speech_models"})
+        self.assertEqual(result["settings"], {"command": "get_settings"})
+        self.assertNotIn("audioDevices", result)
+
+    async def test_status_rejects_unknown_sections_before_any_request(self):
+        with self.assertRaises(Exception):
+            await self.call("get_app_status", {"include": ["shortcuts"]})
+        self.assertEqual(self.requests, [])
+
+    async def test_settings_are_sent_as_one_request_with_only_given_values(self):
+        await self.call("update_settings", {"opens_folder_on_stop": False, "transcript_root": "~/Meetings",
+                                            "interface_language": "korean"})
+        self.assertEqual(self.requests, [("update_settings", {
+            "opens_folder_on_stop": False, "interface_language": "korean",
+            "transcript_root": str(Path.home() / "Meetings")})])
+        self.requests.clear()
+        await self.call("update_settings", {"reset_transcript_root": True, "saves_audio": True})
+        self.assertEqual(self.requests, [("update_settings", {"saves_audio": True, "transcript_root": None})])
+
+    async def test_invalid_settings_send_nothing(self):
+        for args in ({}, {"transcript_root": "relative/path"},
+                     {"transcript_root": "/tmp/x", "reset_transcript_root": True}):
+            with self.subTest(args=args), self.assertRaises(Exception):
+                await self.call("update_settings", args)
+        self.assertEqual(self.requests, [])
 
 
 class ArchiveTests(unittest.IsolatedAsyncioTestCase):

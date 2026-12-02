@@ -82,14 +82,8 @@ final class AppControl {
         case .startNewSession: try await startNewSession()
         case .setRecordingLanguage: try await setRecordingLanguage(args)
         case .setMicrophoneMuted: try setMicrophoneMuted(args)
-        case .setRecordingPreferences:
-            try setRecordingPreferences(args)
-            return .value(settings())
-        case .setTranscriptRoot:
-            try setTranscriptRoot(args)
-            return .value(settings())
-        case .setInterfaceLanguage:
-            try setInterfaceLanguage(args)
+        case .updateSettings:
+            try updateSettings(args)
             return .value(settings())
         case .selectAudioDevice: try await selectAudioDevice(args)
         case .installSpeechModel:

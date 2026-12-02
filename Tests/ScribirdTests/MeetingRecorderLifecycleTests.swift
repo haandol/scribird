@@ -780,14 +780,20 @@ extension MeetingRecorderLifecycleTests {
         let switchResult = await control.handle(ControlRequest(command: "set_recording_language", arguments: ["language": .string("auto")]))
         XCTAssertNotNil(switchResult.error)
         XCTAssertEqual(recorder.language, .english)
-        let preferences = await control.handle(ControlRequest(command: "set_recording_preferences", arguments: [
+        let preferences = await control.handle(ControlRequest(command: "update_settings", arguments: [
             "saves_audio": .bool(true), "opens_folder_on_stop": .bool(true),
         ]))
         XCTAssertNotNil(preferences.error)
         XCTAssertFalse(recorder.savesAudio)
         XCTAssertFalse(recorder.opensFolderOnStop)
-        let location = await control.handle(ControlRequest(command: "set_transcript_root", arguments: ["path": .string(root.path)]))
+        // opens_folder_on_stop alone is allowed while recording; bundled with a locked
+        // location it must not be applied either, or a rejected call changes settings.
+        let location = await control.handle(ControlRequest(command: "update_settings", arguments: [
+            "opens_folder_on_stop": .bool(true), "transcript_root": .string(root.path),
+        ]))
         XCTAssertNotNil(location.error)
+        XCTAssertFalse(recorder.opensFolderOnStop)
+        XCTAssertNil(recorder.chosenTranscriptRoot)
         let invalid = await control.handle(ControlRequest(command: "set_recording_language", arguments: ["language": .string("japanese")]))
         XCTAssertNotNil(invalid.error)
         XCTAssertEqual(recorder.currentSessionDirectory, directory)
@@ -894,15 +900,57 @@ extension MeetingRecorderLifecycleTests {
         let harness = RecordingHarness(root: root)
         let recorder = harness.makeRecorder()
         let control = AppControl(recorder: recorder)
-        let chosen = await control.handle(ControlRequest(command: "set_transcript_root", arguments: ["path": .string(root.path)]))
+        let chosen = await control.handle(ControlRequest(command: "update_settings", arguments: ["transcript_root": .string(root.path)]))
         XCTAssertNil(chosen.error)
-        for arguments: [String: ControlValue] in [[:], ["path": .bool(false)], ["path": .string("")]] {
-            let response = await control.handle(ControlRequest(command: "set_transcript_root", arguments: arguments))
+        for arguments: [String: ControlValue] in [
+            [:], ["transcript_root": .bool(false)], ["transcript_root": .string("")],
+            ["transcript_root": .string("relative/path")],
+        ] {
+            let response = await control.handle(ControlRequest(command: "update_settings", arguments: arguments))
             XCTAssertNotNil(response.error)
             XCTAssertEqual(recorder.chosenTranscriptRoot?.path, root.path)
         }
-        let reset = await control.handle(ControlRequest(command: "set_transcript_root", arguments: ["path": .null]))
+        let reset = await control.handle(ControlRequest(command: "update_settings", arguments: ["transcript_root": .null]))
         XCTAssertNil(reset.error)
         XCTAssertNil(recorder.chosenTranscriptRoot)
+    }
+
+    func test_mcpUpdateSettings_appliesEveryValueOrNone() async throws {
+        let harness = RecordingHarness(root: root)
+        let recorder = harness.makeRecorder()
+        let original = AppLanguage.current
+        let languageSettings = AppLanguageSettings(stored: .english)
+        defer { AppLanguage.setCurrent(original) }
+        let control = AppControl(recorder: recorder, languageSettings: languageSettings)
+        let unusable = root.appending(path: "file-not-folder")
+        try Data().write(to: unusable)
+        // The interface language is valid on its own; the unusable folder must still
+        // keep it, and the audio preferences, from being applied.
+        let rejected = await control.handle(ControlRequest(command: "update_settings", arguments: [
+            "saves_audio": .bool(true), "opens_folder_on_stop": .bool(true),
+            "interface_language": .string("korean"), "transcript_root": .string(unusable.path),
+        ]))
+        XCTAssertNotNil(rejected.error)
+        XCTAssertFalse(recorder.savesAudio)
+        XCTAssertFalse(recorder.opensFolderOnStop)
+        XCTAssertEqual(languageSettings.language, .english)
+        XCTAssertNil(recorder.chosenTranscriptRoot)
+        let invalidLanguage = await control.handle(ControlRequest(command: "update_settings", arguments: [
+            "saves_audio": .bool(true), "interface_language": .string("japanese"),
+        ]))
+        XCTAssertNotNil(invalidLanguage.error)
+        XCTAssertFalse(recorder.savesAudio)
+
+        let applied = await control.handle(ControlRequest(command: "update_settings", arguments: [
+            "saves_audio": .bool(true), "opens_folder_on_stop": .bool(true),
+            "interface_language": .string("korean"), "transcript_root": .string(root.path),
+        ]))
+        XCTAssertNil(applied.error)
+        XCTAssertTrue(recorder.savesAudio)
+        XCTAssertTrue(recorder.opensFolderOnStop)
+        XCTAssertEqual(languageSettings.language, .korean)
+        XCTAssertEqual(recorder.chosenTranscriptRoot?.path, root.path)
+        XCTAssertEqual(applied.result?.object?["interfaceLanguage"], .string("korean"))
+        XCTAssertEqual(applied.result?.object?["savesAudio"], .bool(true))
     }
 }
