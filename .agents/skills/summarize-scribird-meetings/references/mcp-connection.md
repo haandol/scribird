@@ -4,9 +4,9 @@ Use this only when Scribird tools are absent, fail to start, or lack the fields
 needed by the summary workflow. A configured server marked enabled is not proof
 that its command works.
 
-For Codex, inspect the `scribird` MCP entry with the supported `codex mcp get`
-command. Inspect the command and argument paths, not unrelated credentials or the
-entire environment. The documented server command is:
+Inspect the `scribird` MCP entry with the client's own command, such as
+`codex mcp get scribird` or `claude mcp get scribird`. Inspect the command and
+argument paths, not unrelated credentials or the entire environment. The documented server command is:
 
 ```text
 uv run --directory /absolute/path/to/scribird/mcp --frozen python server.py
