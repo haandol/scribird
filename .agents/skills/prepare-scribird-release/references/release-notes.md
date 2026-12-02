@@ -25,20 +25,15 @@ A를 가장 먼저 쓰고 C가 더 중요한 내용을 묻지 않게 한다. C�
 
 ## 문장 규칙
 
-- 첫 구절에 사용자가 얻게 된 결과를 둔다.
-- 어느 화면·상황·역할에 영향을 주는지 필요한 만큼만 밝힌다.
-- 사용자가 해야 할 행동이 있으면 문장 끝이 아니라 눈에 띄는 별도 항목으로 둔다.
-- 구현은 사용자 영향으로 번역하고, 이해에 필요하지 않은 내부 설명은 생략한다.
+- 첫 구절에 사용자가 얻게 된 결과를 두고, 영향을 받는 화면·상황은 필요한 만큼만 밝힌다.
+- 사용자가 해야 할 행동은 문장 끝에 묻지 말고 `필요한 조치`에 따로 둔다.
+- 구현은 사용자 영향으로 옮긴다. 원인 분석, 내부 처리 순서, API·타입명, ticket ID,
+  commit hash와 측정 세부는 ADR·commit·검증 기록에 남긴다. 정확한 값은 사용자 조치, 권한,
+  호환성, 데이터 보존, 보안, 알려진 문제, 복구에 필요할 때만 본문에 쓴다.
 - `개선한 점`과 `고친 것`은 항목마다 짧은 제목과 1~2문장을 기본으로 한다.
-- 원인 분석, 내부 처리 순서, 프레임워크·API·타입명, 포맷 변환 과정은 본문에 넣지 않는다.
-- 재현 횟수, 대기 시간, 바이트 수, 내부 상태값 같은 측정 세부는 ADR·commit·검증 기록에
-  남긴다.
-- 정확한 값은 사용자 조치, 권한, 호환성, 데이터 보존, 보안, 알려진 문제, 복구에 꼭 필요할
-  때만 사용자 본문에 쓴다.
-- “버그 수정 및 개선”, “성능 최적화”, “안정성 향상”을 단독 문장으로 쓰지 않는다.
-- ticket ID, 내부 타입명, commit hash는 일반 사용자 본문 대신 필요한 기술 부록이나 링크에 둔다.
-- breaking change, 제거, deprecation, 권한 변화, 저장 형식 변화는 빠뜨리지 않는다.
-- 보안 수정은 악용을 돕지 않는 범위에서 영향과 업데이트 필요성을 명확히 쓴다.
+- “버그 수정 및 개선”, “안정성 향상”처럼 무엇이 달라졌는지 없는 문장을 단독으로 쓰지 않는다.
+- breaking change, 제거, deprecation, 권한 변화, 저장 형식 변화는 빠뜨리지 않는다. 보안
+  수정은 악용을 돕지 않는 범위에서 영향과 업데이트 필요성을 쓴다.
 
 변환 패턴:
 
@@ -112,25 +107,3 @@ Security의 **Security**에서 Scribird 옆 **Open Anyway**를 누르고 다시 
 
 같은 내용을 모든 채널에 복사하지 않는다. GitHub Release에서 긴 복구 절차가 필요하면 해당
 버전의 `docs/Troubleshooting.md`로 연결한다.
-
-## 참고한 베스트 프랙티스
-
-- Capgo, “2026년 애플리케이션 릴리스 노트: 완전한 안내서”
-  - https://capgo.app/ko/blog/application-release-notes/
-  - 릴리즈 끝의 글쓰기 작업이 아니라 commit·ticket·QA·지원 정보를 모으는 입력 pipeline으로
-    다루고, 사용자 영향으로 순위를 매기며, 자동화는 수집에 쓰고 최종 판단은 사람이 검토한다.
-- Keep a Changelog 1.1.0
-  - https://keepachangelog.com/en/1.1.0/
-  - 노트는 사람이 읽는 선별된 기록이며 commit log dump가 아니다. 최신 릴리즈 우선, 날짜와
-    변경 유형, breaking/deprecation/removal을 명확히 한다.
-- GitHub Docs, Automatically generated release notes
-  - https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes
-  - 자동 노트는 merged PR, contributor, full changelog를 수집하고 label로 분류할 수 있지만,
-    발행 전 포함·누락을 검토해야 한다.
-- Semantic Versioning 2.0.0
-  - https://semver.org/spec/v2.0.0.html
-  - 버전은 호환성 의미를 전달하며 한번 공개한 버전의 내용은 바꾸지 않고 새 버전으로 수정한다.
-- Conventional Commits 1.0.0
-  - https://www.conventionalcommits.org/en/v1.0.0/
-  - `feat`, `fix`, `BREAKING CHANGE`는 변경 의도를 구조화해 수집과 버전 판단을 돕지만,
-    최종 사용자 노트는 그대로 복사하지 않고 사용자 영향으로 편집한다.

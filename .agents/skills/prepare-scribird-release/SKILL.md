@@ -1,6 +1,6 @@
 ---
 name: prepare-scribird-release
-description: Prepare, audit or publish a Scribird release from verified shipped changes, with Korean release notes, synchronized versions, signed ZIP assets and confirmed GitHub state. Use for release preparation, release-note work, readiness checks or requested publication; ordinary feature development uses its own workflow.
+description: Prepare, audit or publish a Scribird release from verified shipped changes, with Korean release notes, synchronized versions, signed ZIP assets and confirmed GitHub state. Use for release preparation, release-note work, readiness checks or requested publication, including plugin, skill or MCP releases that ship by pushing main; ordinary feature development uses its own workflow.
 ---
 
 # Prepare Scribird Release
@@ -25,11 +25,18 @@ per-release replacement pipeline.
 - Versioning, notes and packaging do not themselves need an ADR. Follow the
   repository's ADR-first rules if preparation requires a product behavior change.
 
+## Choose the release kind
+
+An app release (bundle version, tag, ZIP and GitHub Release) is for a range that
+changes the app. Plugins, skills and `mcp/` run from the checkout, so a range without
+app inputs ships when `main` is pushed: bump only the manifests of changed plugins,
+push and confirm CI. Do not create a GitHub Release for it. The app's update check
+reads the latest release, so users would be offered an update to an unchanged app.
+
 ## Resolve the working paths
 
-Use the actual checkout as the working directory and read its `AGENTS.md`,
-`CONTRIBUTING.md`, `README.md`, `Resources/Info.plist` and `build.sh`. Read affected
-ADRs and troubleshooting guidance when assessing release impact.
+Work in the actual checkout. Read `CONTRIBUTING.md`, `README.md`, `build.sh`, affected
+ADRs and troubleshooting guidance when a stage needs them, not up front.
 
 `SKILL_DIR` means the absolute directory containing this file; it is not a
 pre-existing environment variable. Invoke its bundled facts collector by that

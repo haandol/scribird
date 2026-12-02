@@ -1,8 +1,8 @@
 #!/bin/bash
 #
-# 릴리즈 초안을 쓰기 전에 로컬 Git, 번들 버전, 선택적 GitHub 상태를 한 번에 수집한다.
-# 저장소나 원격 상태를 바꾸지 않는 읽기 전용 도구다.
-# Markdown backtick을 명령 치환하지 않도록 printf 형식 문자열을 작은따옴표로 감싼다.
+# Collect local Git, bundle version and optional GitHub release state before a release.
+# Read-only: it changes neither the repository nor the remote.
+# printf formats are single-quoted so Markdown backticks are not command substitutions.
 # shellcheck disable=SC2016
 set -euo pipefail
 
@@ -10,8 +10,8 @@ usage() {
     cat <<'EOF'
 Usage: collect_release_facts.sh [--target <git-ref>] [--online]
 
-  --target <git-ref>  조사할 commit 또는 ref (기본값: HEAD)
-  --online            gh를 사용해 공개 GitHub Release 상태도 조회
+  --target <git-ref>  commit or ref to inspect (default: HEAD)
+  --online            also read public GitHub Release state with gh
 EOF
 }
 
@@ -22,7 +22,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --target)
             [[ $# -ge 2 ]] || {
-                echo "--target에는 git ref가 필요합니다." >&2
+                echo "--target requires a git ref." >&2
                 exit 2
             }
             target="$2"
@@ -37,7 +37,7 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         *)
-            echo "알 수 없는 인자: $1" >&2
+            echo "Unknown argument: $1" >&2
             usage >&2
             exit 2
             ;;
@@ -88,13 +88,13 @@ printf -- '- Commit date: `%s`\n' "$target_date"
 printf -- '- Subject: %s\n' "$target_subject"
 printf -- '- Bundle version: `%s`\n' "$bundle_version"
 printf -- '- Bundle build: `%s`\n' "$bundle_build"
-printf -- '- Origin: `%s`\n\n' "${origin_url:-없음}"
+printf -- '- Origin: `%s`\n\n' "${origin_url:-none}"
 
 printf '## Candidate range\n\n'
 if [[ -n "$base_tag" ]]; then
     printf -- '- Reachable version tag: `%s` (`%s`)\n' "$base_tag" "$base_sha"
 else
-    printf -- '- Reachable version tag: 없음 (초기 릴리즈 후보)\n'
+    printf -- '- Reachable version tag: none (first release candidate)\n'
 fi
 printf -- '- Range: `%s`\n' "$range"
 printf -- '- Commits after base: `%s`\n\n' "$commit_count"
@@ -102,14 +102,14 @@ printf -- '- Commits after base: `%s`\n\n' "$commit_count"
 printf '## Working tree\n\n'
 working_tree="$(git status --short)"
 if [[ -n "$working_tree" ]]; then
-    printf '미커밋 변경은 위 candidate range에 포함되지 않는다.\n\n```text\n%s\n```\n\n' "$working_tree"
+    printf 'Uncommitted changes are not part of the candidate range.\n\n```text\n%s\n```\n\n' "$working_tree"
 else
     printf 'Clean\n\n'
 fi
 
 printf '## Commits and rationale\n\n'
 if [[ "$commit_count" -eq 0 ]]; then
-    printf '태그 이후 커밋이 없다. 빈 중복 릴리즈를 만들지 않는다.\n\n'
+    printf 'No commits after the tag. Do not create an empty duplicate release.\n\n'
 else
     git log --reverse --format='### %h %s%n%nAuthor: %an%nDate: %cI%n%n%b%n' "$range"
     printf '\n'
@@ -117,7 +117,7 @@ fi
 
 printf '## Changed files\n\n'
 if [[ "$commit_count" -eq 0 ]]; then
-    printf '없음\n\n'
+    printf 'None\n\n'
 else
     printf '```text\n'
     git diff --name-status "$range"
@@ -126,11 +126,29 @@ fi
 
 printf '## Diff summary\n\n'
 if [[ "$commit_count" -eq 0 ]]; then
-    printf '없음\n\n'
+    printf 'None\n\n'
 else
     printf '```text\n'
     git diff --stat "$range"
     printf '```\n\n'
+fi
+
+printf '## App inputs\n\n'
+# Everything build.sh puts into Scribird.app. Plugins, skills and mcp/ run from the checkout.
+app_inputs="$(
+    git diff --name-only "$range" -- \
+        Sources \
+        Resources \
+        Package.swift \
+        Package.resolved \
+        build.sh \
+        runtime/qwen \
+        ':(exclude)runtime/qwen/tests'
+)"
+if [[ -n "$app_inputs" ]]; then
+    printf '```text\n%s\n```\n\n' "$app_inputs"
+else
+    printf 'None: the app is unchanged, so this range needs no app release.\n\n'
 fi
 
 printf '## Changed decision and user documentation\n\n'
@@ -146,7 +164,7 @@ documentation="$(
 if [[ -n "$documentation" ]]; then
     printf '```text\n%s\n```\n\n' "$documentation"
 else
-    printf '없음\n\n'
+    printf 'None\n\n'
 fi
 
 printf '## Local release artifacts for bundle version\n\n'
@@ -170,18 +188,18 @@ for artifact in \
     fi
 done
 if [[ "$artifact_found" == false ]]; then
-    printf '없음\n'
+    printf 'None\n'
 fi
 printf '\n'
 
 if [[ "$online" == true ]]; then
     printf '## GitHub Releases\n\n'
     if ! command -v gh >/dev/null 2>&1; then
-        printf '`gh`를 찾을 수 없어 조회하지 못했다.\n'
+        printf 'Not queried: `gh` was not found.\n'
     elif [[ -z "$github_repo" || "$github_repo" == "$origin_url" ]]; then
-        printf 'GitHub 저장소를 origin에서 해석하지 못했다.\n'
+        printf 'Not queried: the GitHub repository could not be derived from origin.\n'
     elif ! gh auth status >/dev/null 2>&1; then
-        printf '`gh` 인증이 없어 조회하지 못했다.\n'
+        printf 'Not queried: `gh` is not authenticated.\n'
     else
         printf 'Repository: `%s`\n\n```text\n' "$github_repo"
         gh release list --repo "$github_repo" --limit 10

@@ -17,12 +17,14 @@ published GitHub release. Read the complete commit messages and diff since that
 base, including affected ADRs and user documentation. PRs/issues and automatically
 generated notes can reveal omissions, but the target commit is the shipping evidence.
 If target and published tag are identical with no new changes, do not invent an
-empty next release. On a retry, inspect existing tags, releases and assets first.
+empty next release. When the collector's `App inputs` section reports none, the range
+ships by pushing `main` instead of as an app release (see the release kind in
+`SKILL.md`). On a retry, inspect existing tags, releases and assets first.
 
 Use the user's exact version or requested increment. Otherwise increment the patch
 component; a `feat` label or a large diff does not authorize a minor bump. If a real
 compatibility conflict requires a user decision, explain that conflict with the
-prepared changes. Do not retain assumptions about an old `0.1.x` release series.
+prepared changes.
 
 Keep these values consistent:
 
@@ -32,7 +34,6 @@ Keep these values consistent:
 - Independently versioned plugin manifests and their marketplace entries when that
   plugin changes; preserve agent-specific build metadata and unrelated pins.
 
-Calculate increments with Python and use the project's version tooling, or `plutil`
-for the two bundle fields. Inspect the resulting diff. A version-only commit follows
+Set the two bundle fields with `plutil` and inspect the resulting diff. A version-only commit follows
 the repository convention `chore: bump version to X.Y.Z`. Keep the version fixed
 across retries unless the existing published state requires a new release.
