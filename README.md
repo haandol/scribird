@@ -474,9 +474,15 @@ split the remote speaker in ~/Documents/Scribird/2026-07-31_142530 by participan
 The agent picks the session, reads the language out of your existing transcript, shows you what
 is about to be sent, and waits. Nothing leaves the machine until you say yes. It then reports
 how many speakers were found and which words the two engines heard differently. Before analysis,
-it asks for the participant count and names you know. Names and optional role hints stay local;
-verified matches are applied, and every unresolved speaker receives a stable `Unknown N` name
-instead of failing the merge.
+if your agent already has a calendar skill or tool connected, it looks for the one event that
+overlaps at least half of the recording and uses its invitees as the participant candidates. If no
+event or more than one qualifies, it lets you pick or asks for the participant count and names you
+know. It never installs or signs in to
+a calendar for you. Names, meeting details and optional role hints stay local, and email addresses
+are kept out of every output. Names are applied only on self-introductions, unique first-person
+context, a name-and-reply exchange repeated in at least two scenes, or your confirmation; being on
+the invite is never enough. Every unresolved speaker receives a stable `Unknown N` name instead of
+failing the merge.
 
 You can also run the scripts directly, which is useful when you want to see the exact steps:
 
@@ -513,7 +519,8 @@ Three new files land next to the originals, which are never modified:
 | `diarization-report.md` | How many speakers, how much each one talked, and every word the two engines wrote differently |
 
 When participant names are provided, `speaker-names.json` remains local and records the evidence
-used for verified names and candidates. Invalid or conflicting entries are reported as warnings;
+used for verified names and candidates. When a calendar event was chosen, its title and scheduled
+time head `transcript.speakers.md` and `diarization-report.md`. Invalid or conflicting entries are reported as warnings;
 they do not prevent the three result files from being generated.
 
 ### Two properties worth knowing

@@ -184,6 +184,33 @@ def upload(audio: Path, bucket: str, key: str, context: AwsContext) -> str:
     return f"s3://{bucket}/{key}"
 
 
+def language_args(language_code: str | None, language_options: list[str] | None) -> list[str]:
+    """Transcribe 언어 플래그.
+
+    언어 지정 방식이 세 갈래인 이유는 정확도가 그만큼 달라지기 때문이다.
+    언어를 알면 `--language-code`가 가장 정확하고, 코드스위칭 회의라면
+    `--identify-multiple-languages`가 필요하고, 모르면 `--identify-language`로
+    맡긴다. `LanguageOptions`는 후보를 좁혀 방언 오인을 줄인다.
+    """
+    if language_code:
+        return ["--language-code", language_code]
+    if language_options and len(language_options) > 1:
+        # 후보가 여럿이면 코드스위칭 가능성이 있다고 보고 다중 언어로 간다.
+        return ["--identify-multiple-languages", "--language-options", *language_options]
+    if language_options:
+        return ["--identify-language", "--language-options", *language_options]
+    return ["--identify-language"]
+
+
+def describe_language(language_code: str | None, language_options: list[str] | None) -> str:
+    """Plan text for exactly the branch `language_args` takes."""
+    mode = language_args(language_code, language_options)[0]
+    if mode == "--language-code":
+        return str(language_code)
+    label = "다중 언어 식별" if mode == "--identify-multiple-languages" else "자동 식별"
+    return f"{label} ({', '.join(language_options)})" if language_options else label
+
+
 def start_job(
     job_name: str,
     media_uri: str,
@@ -198,11 +225,6 @@ def start_job(
 
     `ShowSpeakerLabels`는 `MaxSpeakerLabels`와 함께여야 한다 — 하나만 주면
     `BadRequestException`이다.
-
-    언어 지정 방식이 세 갈래인 이유는 정확도가 그만큼 달라지기 때문이다.
-    언어를 알면 `--language-code`가 가장 정확하고, 코드스위칭 회의라면
-    `--identify-multiple-languages`가 필요하고, 모르면 `--identify-language`로
-    맡긴다. `LanguageOptions`는 후보를 좁혀 방언 오인을 줄인다.
     """
     args = [
         "transcribe",
@@ -220,15 +242,7 @@ def start_job(
         "--settings",
         f"ShowSpeakerLabels=true,MaxSpeakerLabels={max_speakers}",
     ]
-    if language_code:
-        args += ["--language-code", language_code]
-    elif language_options and len(language_options) > 1:
-        # 후보가 여럿이면 코드스위칭 가능성이 있다고 보고 다중 언어로 간다.
-        args += ["--identify-multiple-languages", "--language-options"] + language_options
-    else:
-        args += ["--identify-language"]
-        if language_options:
-            args += ["--language-options"] + language_options
+    args += language_args(language_code, language_options)
     run_aws(args, context)
 
 
@@ -420,7 +434,12 @@ def resolve_audio_files(session: Path, sources_arg: str) -> list[tuple[str, Path
 
 
 def print_upload_plan(
-    audio_files: list[tuple[str, Path]], bucket: str, context: AwsContext, keep_s3: bool
+    audio_files: list[tuple[str, Path]],
+    bucket: str,
+    context: AwsContext,
+    keep_s3: bool,
+    max_speakers: int,
+    language: str,
 ) -> None:
     """업로드 전에 무엇이 어디로 나가는지 보여준다.
 
@@ -446,6 +465,10 @@ def print_upload_plan(
         file=sys.stderr,
     )
     print(f"  작업 후 S3 객체: {'남겨둡니다' if keep_s3 else '삭제합니다'}", file=sys.stderr)
+    # The agent shows these next to the calendar-derived participants, so the
+    # approved cap and the one actually sent can be compared line by line.
+    print(f"  화자 수 상한: {max_speakers}", file=sys.stderr)
+    print(f"  언어: {language}", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -506,6 +529,12 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
 
+    # The stamp lands verbatim in S3 keys and job names. Restricting it keeps
+    # free text -- a meeting title, an attendee -- from riding along to AWS.
+    if args.stamp is not None and not re.fullmatch(r"[0-9A-Za-z-]{1,64}", args.stamp):
+        print("오류: --stamp는 영문자·숫자·하이픈 1~64자여야 합니다.", file=sys.stderr)
+        return 2
+
     if not (MIN_SPEAKERS <= args.max_speakers <= MAX_SPEAKERS):
         print(
             f"오류: --max-speakers는 {MIN_SPEAKERS}~{MAX_SPEAKERS} 사이여야 합니다.",
@@ -528,7 +557,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     bucket = args.bucket or default_bucket_name(context)
-    print_upload_plan(audio_files, bucket, context, args.keep_s3)
+    print_upload_plan(
+        audio_files,
+        bucket,
+        context,
+        args.keep_s3,
+        args.max_speakers,
+        describe_language(args.language_code, args.language_options),
+    )
     if not args.yes:
         print(
             "\n중단했습니다. 위 내용에 동의하면 --yes를 붙여 다시 실행하세요.",

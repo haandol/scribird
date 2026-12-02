@@ -78,8 +78,8 @@
       "adrs": [
         {
           "path": "docs/adr/diarization/0001-s3-batch-diarization.md",
-          "status": "Accepted (2026-08-20)",
-          "summary": "회의 후 화자 분리는 승인된 S3 배치로 실행하고 익명 화자를 로컬 발화 근거로 실제 참석자와 매칭하며 미확정 화자는 Unknown N으로 표시한다"
+          "status": "Accepted (2026-12-02)",
+          "summary": "회의 후 화자 분리는 승인된 S3 배치로 실행하고 캘린더가 있으면 녹음 시간대 일정에서 참석자 후보를 먼저 가져오며 익명 화자를 로컬 발화 근거로 실제 참석자와 매칭하고 미확정 화자는 Unknown N으로 표시한다"
         }
       ],
       "dependsOn": []

@@ -1,6 +1,6 @@
 {
   "name": "scribird-diarize",
-  "version": "0.2.2+codex.20261103080549",
+  "version": "0.3.0+codex.20261202155326",
   "description": "Split the merged remote speaker into verified participant names or Unknown N using an approved S3 batch job.",
   "author": {
     "name": "haandol",
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Scribird Diarize",
     "shortDescription": "Match diarized speakers to participant names",
-    "longDescription": "Scribird labels your microphone as me and system output as remote, which is exact but caps speaker separation at two. Meeting apps mix participants down before capture, so remote is one label for everyone on the far side. The plugin asks for known participant names and keeps them local, then shows the required AWS credentials and S3 permissions before requesting upload approval. It runs an Amazon Transcribe batch speaker-partitioning job, applies only evidence-backed or user-confirmed names, uses Unknown N for unresolved speakers, retrieves the result, and removes the job objects by default. The transcript text is never replaced.",
+    "longDescription": "Scribird labels your microphone as me and system output as remote, which is exact but caps speaker separation at two. Meeting apps mix participants down before capture, so remote is one label for everyone on the far side. The plugin first reads the meeting and invitees for the recording window from a calendar skill or tool already connected to the agent, asks only for what is still missing, keeps names and meeting details local, then shows the required AWS credentials and S3 permissions before requesting upload approval. It runs an Amazon Transcribe batch speaker-partitioning job, applies only names backed by self-introductions, unique first-person context, repeated address-and-reply turns or user confirmation, uses Unknown N for unresolved speakers, retrieves the result, and removes the job objects by default. The transcript text is never replaced.",
     "developerName": "haandol",
     "category": "Developer Tools",
     "capabilities": [
@@ -35,7 +35,8 @@
       "Diarize the meeting audio in ~/Documents/Scribird and update the transcript.",
       "Compare my on-device transcript against Amazon Transcribe and show me the differences.",
       "How many people spoke in this recording?",
-      "Match the speakers in my latest Scribird meeting to these participant names."
+      "Match the speakers in my latest Scribird meeting to these participant names.",
+      "Use my calendar to name the participants in this morning's Scribird recording."
     ],
     "brandColor": "#0F766E",
     "screenshots": []

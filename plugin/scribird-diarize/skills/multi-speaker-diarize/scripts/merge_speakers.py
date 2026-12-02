@@ -20,10 +20,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import math
 import re
 import sys
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 # ── 시간 정렬 ────────────────────────────────────────────────────────────────
@@ -196,11 +197,77 @@ class SpeakerNameMatch:
     evidence: tuple[NameEvidence, ...]
 
 
+@dataclass(frozen=True)
+class MeetingInfo:
+    """Which meeting the recording belongs to, copied from the calendar or the user."""
+
+    title: str
+    start: str | None = None
+    end: str | None = None
+    source: str | None = None
+
+
 @dataclass
 class SpeakerNamePlan:
     participants: dict[str, list[Participant]] = field(default_factory=dict)
     matches: dict[str, dict[str, SpeakerNameMatch]] = field(default_factory=dict)
+    meeting: MeetingInfo | None = None
     warnings: list[str] = field(default_factory=list)
+
+
+# Calendar attendees arrive with addresses. Names are enough to match speakers,
+# so no address may be copied into a derived transcript, report or warning. A
+# name that is only an address is rejected; any other text keeps its meaning with
+# the address masked. Full-width at signs are included because pasted calendar
+# text can carry them.
+EMAIL_PATTERN = re.compile(r"[^\s@＠<>()]+[@＠][^\s@＠<>()]+\.[^\s@＠<>()]+")
+EMAIL_MASK = "[이메일 생략]"
+
+
+def redact_emails(value: str) -> str:
+    return EMAIL_PATTERN.sub(EMAIL_MASK, value)
+
+
+def plan_warnings(plan: SpeakerNamePlan) -> list[str]:
+    """Deduplicated warnings, masked because they echo raw keys from the plan file."""
+    return [redact_emails(warning) for warning in dict.fromkeys(plan.warnings)]
+
+
+def _load_meeting(raw: object, warnings: list[str]) -> MeetingInfo | None:
+    """Meeting details are auxiliary: a bad value warns and the merge continues."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        warnings.append("meeting이 객체가 아니어서 회의 정보를 건너뜁니다.")
+        return None
+    title = raw.get("title")
+    if not isinstance(title, str) or not title.strip():
+        warnings.append("meeting.title이 비어 있어 회의 정보를 건너뜁니다.")
+        return None
+
+    optional: dict[str, str | None] = {}
+    for key in ("start", "end", "source"):
+        value = raw.get(key)
+        if value is None:
+            optional[key] = None
+        elif isinstance(value, str) and value.strip():
+            optional[key] = redact_emails(value.strip())
+        else:
+            warnings.append(f"meeting.{key} 값이 잘못돼 그 항목만 건너뜁니다.")
+            optional[key] = None
+    if optional["start"] is None and optional["end"] is None:
+        warnings.append("meeting에 예정 시각이 없어 제목만 남깁니다.")
+    return MeetingInfo(title=redact_emails(title.strip()), **optional)
+
+
+# Methods that may make a name final. Anything else -- elimination, a calendar
+# invitation, a single address-and-reply scene, or an unknown label -- stays a
+# candidate even if the plan file marks it verified, because a wrong real name is
+# worse than an anonymous one. A user's confirmation is recorded as its own method
+# so a reader can tell it apart from evidence the agent judged by itself.
+VERIFIED_METHODS = frozenset(
+    {"self-identification", "first-person-context", "address-response", "user-confirmed"}
+)
 
 
 def load_speaker_name_plan(path: Path) -> SpeakerNamePlan:
@@ -276,10 +343,13 @@ def load_speaker_name_plan(path: Path) -> SpeakerNamePlan:
                 continue
             name = str(entry.get("name", "")).strip()
             status = str(entry.get("status", "")).strip()
-            method = str(entry.get("method", "")).strip()
+            method = redact_emails(str(entry.get("method", "")).strip())
             evidence_raw = entry.get("evidence", [])
             if not name:
                 plan.warnings.append(f"{source}/{label}의 이름이 비어 있어 건너뜁니다.")
+                continue
+            if EMAIL_PATTERN.search(name):
+                plan.warnings.append(f"{source}/{label}의 이름이 이메일 주소라 건너뜁니다.")
                 continue
             if known_names and name.casefold() not in known_names:
                 plan.warnings.append(
@@ -302,14 +372,32 @@ def load_speaker_name_plan(path: Path) -> SpeakerNamePlan:
                     plan.warnings.append(f"{source}/{label}의 잘못된 근거 항목을 건너뜁니다.")
                     continue
                 start = item.get("start")
-                text = str(item.get("text", "")).strip()
-                if not isinstance(start, (int, float)) or start < 0 or not text:
+                text = redact_emails(str(item.get("text", "")).strip())
+                # json accepts Infinity and NaN; either would crash timecode rendering
+                # and abort a merge that must always produce its outputs.
+                if (
+                    not isinstance(start, (int, float))
+                    or not math.isfinite(start)
+                    or start < 0
+                    or not text
+                ):
                     plan.warnings.append(f"{source}/{label}의 잘못된 근거 시각/문장을 건너뜁니다.")
                     continue
                 evidence.append(NameEvidence(start=float(start), text=text))
             if not evidence:
                 plan.warnings.append(f"{source}/{label}에 사용할 수 있는 근거가 없어 건너뜁니다.")
                 continue
+
+            if status == "verified" and method not in VERIFIED_METHODS:
+                plan.warnings.append(
+                    f"{source}/{label}의 근거 방식 {method!r}은 확정 근거가 아니어서 후보로 둡니다."
+                )
+                status = "candidate"
+            elif status == "verified" and method == "address-response" and len(evidence) < 2:
+                plan.warnings.append(
+                    f"{source}/{label}의 호명-응답 근거가 두 장면 미만이어서 후보로 둡니다."
+                )
+                status = "candidate"
 
             folded = name.casefold()
             if status == "verified" and folded in verified_names:
@@ -329,6 +417,7 @@ def load_speaker_name_plan(path: Path) -> SpeakerNamePlan:
 
     plan.participants = participants
     plan.matches = matches
+    plan.meeting = _load_meeting(raw.get("meeting"), plan.warnings)
     return plan
 
 
@@ -745,7 +834,22 @@ def write_jsonl(
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def render_markdown(local: list[LocalSegment], names: dict[str, dict[str, str]], title: str) -> str:
+def describe_meeting(meeting: MeetingInfo) -> str:
+    """One line naming the meeting, its scheduled time and where that came from."""
+    parts = [meeting.title]
+    if meeting.start or meeting.end:
+        parts.append(f"{meeting.start or '?'} – {meeting.end or '?'}")
+    if meeting.source:
+        parts.append(f"출처: {meeting.source}")
+    return " · ".join(parts)
+
+
+def render_markdown(
+    local: list[LocalSegment],
+    names: dict[str, dict[str, str]],
+    title: str,
+    meeting: MeetingInfo | None = None,
+) -> str:
     """사람이 읽는 회의록. 화자가 바뀔 때 단락을 끊는다.
 
     불일치 구간에는 AWS가 들은 문장을 각주로 붙인다. 텍스트 자체는 로컬을
@@ -753,6 +857,9 @@ def render_markdown(local: list[LocalSegment], names: dict[str, dict[str, str]],
     화자 경계를 얻으려고 부른 것이지 정답으로 부른 것이 아니다.
     """
     lines = [f"# {title}", ""]
+    if meeting:
+        lines.append(f"회의: {describe_meeting(meeting)}")
+        lines.append("")
     lines.append(
         "화자 세분화: AWS Transcribe speaker partitioning 결과를 겹쳐 붙였습니다. "
         "`나`/`상대방` 2분리는 오디오 경로가 확정한 사실이고, 그 안의 A/B 구분은 추정입니다."
@@ -979,6 +1086,8 @@ def render_report(
     없고, 화자 배정이 엉망이면 어느 화자의 말인지부터 다시 봐야 한다.
     """
     lines = ["# 화자 세분화 리포트", ""]
+    if speaker_name_plan and speaker_name_plan.meeting:
+        lines += ["## 회의 정보", "", f"- {describe_meeting(speaker_name_plan.meeting)}", ""]
     if speaker_name_plan:
         lines += _render_name_matches(per_source, names, speaker_name_plan)
     for source, (aws, offset) in sorted(per_source.items()):
@@ -1000,7 +1109,7 @@ def _render_name_matches(
     if speaker_name_plan.warnings:
         lines.append("### 경고")
         lines.append("")
-        for warning in dict.fromkeys(speaker_name_plan.warnings):
+        for warning in plan_warnings(speaker_name_plan):
             lines.append(f"- {warning}")
         lines.append("")
 
@@ -1108,7 +1217,7 @@ def merge(
         per_source[source] = (aws, offset)
 
     if speaker_name_plan:
-        for warning in dict.fromkeys(speaker_name_plan.warnings):
+        for warning in plan_warnings(speaker_name_plan):
             print(f"경고: 이름 매칭: {warning}", file=sys.stderr)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1118,7 +1227,12 @@ def merge(
 
     write_jsonl(jsonl_out, local, names, speaker_name_plan)
     md_out.write_text(
-        render_markdown(local, names, f"회의록 (화자 세분화) — {session.name}"),
+        render_markdown(
+            local,
+            names,
+            f"회의록 (화자 세분화) — {session.name}",
+            speaker_name_plan.meeting if speaker_name_plan else None,
+        ),
         encoding="utf-8",
     )
     report_out.write_text(
@@ -1210,15 +1324,17 @@ def build_summary(
                 file=sys.stderr,
             )
 
+    meeting = speaker_name_plan.meeting if speaker_name_plan else None
     return {
         "session": str(session),
+        "meeting": asdict(meeting) if meeting else None,
         "outputs": [str(path) for path in outputs],
         "segments": len(local),
         "word_diffs": sum(len(s.word_diffs) for s in local),
         "spacing_only_diffs": sum(1 for s in local for d in s.word_diffs if d.spacing_only),
         "alignment_suspects": sum(1 for s in local if s.alignment_suspect),
         "name_warnings": (
-            list(dict.fromkeys(speaker_name_plan.warnings)) if speaker_name_plan else []
+            plan_warnings(speaker_name_plan) if speaker_name_plan else []
         ),
         "sources": sources,
     }
@@ -1230,6 +1346,9 @@ def print_summary(summary: dict[str, object]) -> None:
     숫자만 찍으면 이 스크립트를 실행한 에이전트가 "끝났다"로 읽는다. 단어 차이는
     아직 판단이 남은 항목이므로, 몇 건이 확인 대상인지 함께 말해 준다.
     """
+    meeting = summary.get("meeting")
+    if isinstance(meeting, dict):
+        print(f"회의: {meeting['title']}")
     print(f"발화 {summary['segments']}건을 병합했습니다.")
     sources: dict[str, dict[str, object]] = summary["sources"]  # type: ignore[assignment]
     for source, info in sources.items():

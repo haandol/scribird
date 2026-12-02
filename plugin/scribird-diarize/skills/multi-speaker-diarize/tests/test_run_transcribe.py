@@ -220,6 +220,18 @@ class StartJobTests(unittest.TestCase):
         assert call is not None
         self.assertNotIn("--identify-multiple-languages", call)
 
+    def test_plan_language_text_follows_the_flag_branch_sent(self) -> None:
+        """The approval text must describe the same language mode the job receives."""
+        cases = {
+            ("ko-KR", ("ko-KR", "en-US")): "ko-KR",
+            (None, ("ko-KR", "en-US")): "다중 언어 식별 (ko-KR, en-US)",
+            (None, ("ko-KR",)): "자동 식별 (ko-KR)",
+            (None, None): "자동 식별",
+        }
+        for (code, options), expected in cases.items():
+            listed = list(options) if options else None
+            self.assertEqual(rt.describe_language(code, listed), expected)
+
 
 class DownloadTests(unittest.TestCase):
     def test_https_uri_is_converted_to_s3_copy(self) -> None:
@@ -442,6 +454,34 @@ class ConsentTests(unittest.TestCase):
         self.assertIn(rt.default_bucket_name(CONTEXT), plan)
         self.assertIn("작업 후 S3 객체: 삭제합니다", plan)
 
+    def test_plan_shows_the_speaker_cap_and_language_that_will_be_sent(self) -> None:
+        """The cap derived from calendar invitees must be visible before approval."""
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            session = self.build_session(tmp)
+            with mock.patch.object(rt, "run_aws", Recorder()), mock.patch.object(
+                rt, "resolve_context", return_value=CONTEXT
+            ), redirect_stderr(stderr):
+                code = rt.main(
+                    ["--session", str(session), "--max-speakers", "12", "--language-code", "ko-KR"]
+                )
+
+        self.assertEqual(code, 3)
+        self.assertIn("화자 수 상한: 12", stderr.getvalue())
+        self.assertIn("언어: ko-KR", stderr.getvalue())
+
+    def test_free_text_stamp_is_rejected_before_any_aws_call(self) -> None:
+        """The stamp becomes part of S3 keys and job names, so it cannot carry meeting text."""
+        recorder = Recorder()
+        with tempfile.TemporaryDirectory() as tmp:
+            session = self.build_session(tmp)
+            with mock.patch.object(rt, "run_aws", recorder):
+                code = rt.main(
+                    ["--session", str(session), "--stamp", "Acme 인수 검토 alice@example.com"]
+                )
+        self.assertEqual(code, 2)
+        self.assertEqual(recorder.calls, [])
+
     def test_default_source_is_remote_only(self) -> None:
         recorder = Recorder()
         stderr = io.StringIO()
@@ -548,6 +588,54 @@ class FullRunTests(unittest.TestCase):
             if call[:2] == ["s3api", "delete-object"]
         }
         self.assertEqual(deleted, {"listed-a.m4a", "listed-b.json", "listed-.temp"})
+
+    def test_calendar_meeting_and_attendees_never_reach_aws(self) -> None:
+        """The local plan may hold calendar details; only the approved audio goes to AWS."""
+        responses = {
+            "transcribe get-transcription-job": {
+                "TranscriptionJob": {
+                    "TranscriptionJobStatus": "COMPLETED",
+                    "Transcript": {"TranscriptFileUri": "s3://b/out.json"},
+                }
+            }
+        }
+        recorder = Recorder(responses)
+        private = ("Acme 인수 검토", "Alice Kim", "alice.kim", "example.com")
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp) / "2026-08-03_140000"
+            session.mkdir(parents=True)
+            (session / "remote.m4a").write_bytes(b"\x00" * 1024)
+            (session / "speaker-names.json").write_text(
+                json.dumps(
+                    {
+                        "meeting": {"title": private[0], "source": "calendar"},
+                        "participants": {
+                            "remote": [{"name": private[1], "hints": ["alice.kim@example.com"]}]
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(rt, "run_aws", recorder), mock.patch.object(
+                rt, "resolve_context", return_value=CONTEXT
+            ):
+                code = rt.main(
+                    ["--session", str(session), "--stamp", "20260803-140000", "--yes", "--quiet"]
+                )
+
+        self.assertEqual(code, 0)
+        sent = "\n".join(" ".join(call) for call in recorder.calls)
+        for value in private:
+            self.assertNotIn(value, sent)
+        # `s3 cp` also downloads the result; an upload is a copy from a local path.
+        uploads = [
+            call
+            for call in recorder.calls
+            if call[:2] == ["s3", "cp"] and not call[2].startswith("s3://")
+        ]
+        self.assertEqual(len(uploads), 1)
+        self.assertTrue(uploads[0][2].endswith("remote.m4a"))
 
     def test_keep_s3_skips_cleanup(self) -> None:
         responses = {

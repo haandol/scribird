@@ -16,11 +16,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unicodedata
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -778,6 +780,192 @@ class MergeEndToEndTests(unittest.TestCase):
             {"spk_0": "Unknown 1", "spk_1": "Unknown 2"},
         )
         self.assertIn("인원 불일치", report)
+
+    def merge_with_plan(
+        self, tmp: str, plan: object
+    ) -> tuple[dict[str, object], dict[str, str]]:
+        """Merge with a name plan and return the summary plus each written output by name."""
+        session = self.build_session(tmp)
+        names_path = session / "speaker-names.json"
+        names_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        summary = merge(
+            session=session,
+            aws_paths={"remote": session / "aws-remote.json"},
+            out_dir=session,
+            speaker_name_plan=load_speaker_name_plan(names_path),
+        )
+        outputs = {
+            name: (session / name).read_text(encoding="utf-8")
+            for name in (
+                "transcript.speakers.md",
+                "transcript.speakers.jsonl",
+                "diarization-report.md",
+            )
+        }
+        return summary, outputs
+
+    def test_calendar_meeting_is_named_in_transcript_and_report(self) -> None:
+        """A later reader must be able to tell which meeting the result belongs to."""
+        meeting = {
+            "title": "주간 배포 회의",
+            "start": "2026-08-03T14:00",
+            "end": "2026-08-03T14:30",
+            "source": "calendar",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, outputs = self.merge_with_plan(
+                tmp, {"meeting": meeting, "participants": {"remote": ["Alice", "Bob"]}}
+            )
+        transcript = outputs["transcript.speakers.md"]
+        report = outputs["diarization-report.md"]
+
+        self.assertEqual(summary["meeting"], meeting)
+        self.assertIn("회의: 주간 배포 회의 · 2026-08-03T14:00 – 2026-08-03T14:30", transcript)
+        self.assertIn("## 회의 정보", report)
+        self.assertIn("출처: calendar", report)
+
+    def test_calendar_email_addresses_never_reach_outputs(self) -> None:
+        """Calendar attendees carry addresses; names alone are enough to match speakers.
+
+        Every path an address can take out of the plan file is exercised: a name, a
+        source key, a label key, an unobserved label echoed in a warning, the method,
+        the evidence text, a full-width at sign and the meeting title.
+        """
+        plan = {
+            "meeting": {
+                "title": "1:1 with alice@example.com",
+                "start": "2026-08-03T14:00",
+                "end": "2026-08-03T14:30",
+                "source": "calendar",
+            },
+            "participants": {
+                "remote": ["Alice", "Bob"],
+                "alice@example.com": ["Alice"],
+            },
+            "matches": {
+                "remote": {
+                    "spk_0": {
+                        "name": "alice@example.com",
+                        "status": "verified",
+                        "method": "self-identification",
+                        "evidence": [{"start": 2.5, "text": "I'm Alice"}],
+                    },
+                    "alice@example.com": {"name": "Alice"},
+                    "spk_alice@example.com": {
+                        "name": "Alice",
+                        "status": "candidate",
+                        "method": "self-identification",
+                        "evidence": [{"start": 2.5, "text": "I'm Alice"}],
+                    },
+                    "spk_1": {
+                        "name": "Bob",
+                        "status": "candidate",
+                        "method": "calendar bob@example.com",
+                        "evidence": [{"start": 6.5, "text": "Bob, mail bob＠example.com"}],
+                    },
+                }
+            },
+        }
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(stderr):
+            summary, outputs = self.merge_with_plan(tmp, plan)
+
+        everything = "\n".join(
+            [*outputs.values(), stderr.getvalue(), json.dumps(summary, ensure_ascii=False)]
+        )
+        self.assertNotIn("example.com", everything)
+        self.assertEqual(
+            summary["sources"]["remote"]["names"], {"spk_0": "Unknown 1", "spk_1": "Unknown 2"}
+        )
+        self.assertEqual(summary["sources"]["remote"]["name_candidates"], {"spk_1": "Bob"})
+        # The meeting is still named; only the address inside the title is masked.
+        self.assertIn("회의: 1:1 with [이메일 생략]", outputs["transcript.speakers.md"])
+
+    def test_unsupported_verified_methods_stay_candidates(self) -> None:
+        """Elimination and a single address-and-reply scene must not become real names."""
+        plan = {
+            "participants": {"remote": ["Alice", "Bob"]},
+            "matches": {
+                "remote": {
+                    "spk_0": {
+                        "name": "Alice",
+                        "status": "verified",
+                        "method": "elimination",
+                        "evidence": [{"start": 2.5, "text": "the only invitee left"}],
+                    },
+                    "spk_1": {
+                        "name": "Bob",
+                        "status": "verified",
+                        "method": "address-response",
+                        "evidence": [{"start": 6.5, "text": "Bob, can you take it?"}],
+                    },
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, outputs = self.merge_with_plan(tmp, plan)
+
+        remote = summary["sources"]["remote"]
+        self.assertEqual(remote["names"], {"spk_0": "Unknown 1", "spk_1": "Unknown 2"})
+        self.assertEqual(remote["name_candidates"], {"spk_0": "Alice", "spk_1": "Bob"})
+        self.assertEqual(remote["verified_names"], {})
+        self.assertIn("후보: Alice", outputs["diarization-report.md"])
+        warnings = "\n".join(summary["name_warnings"])
+        self.assertIn("확정 근거가 아니어서", warnings)
+        self.assertIn("두 장면 미만", warnings)
+
+    def test_repeated_address_response_is_applied(self) -> None:
+        plan = {
+            "participants": {"remote": ["Alice", "Bob"]},
+            "matches": {
+                "remote": {
+                    "spk_1": {
+                        "name": "Bob",
+                        "status": "verified",
+                        "method": "address-response",
+                        "evidence": [
+                            {"start": 6.5, "text": "Bob, can you take it?"},
+                            {"start": 310.6, "text": "Bob, what do you think?"},
+                        ],
+                    }
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, _ = self.merge_with_plan(tmp, plan)
+
+        self.assertEqual(summary["sources"]["remote"]["verified_names"], {"spk_1": "Bob"})
+
+    def test_non_finite_evidence_time_warns_instead_of_aborting(self) -> None:
+        """Python's json accepts Infinity; the merge must still write its outputs."""
+        plan = {
+            "matches": {
+                "remote": {
+                    "spk_0": {
+                        "name": "Alice",
+                        "status": "verified",
+                        "method": "self-identification",
+                        "evidence": [{"start": float("inf"), "text": "I'm Alice"}],
+                    }
+                }
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, outputs = self.merge_with_plan(tmp, plan)
+
+        self.assertEqual(summary["sources"]["remote"]["names"]["spk_0"], "Unknown 1")
+        self.assertIn("근거 시각", "\n".join(summary["name_warnings"]))
+        self.assertIn("Unknown 1", outputs["transcript.speakers.md"])
+
+    def test_broken_meeting_warns_and_merge_continues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary, outputs = self.merge_with_plan(
+                tmp, {"meeting": "Weekly sync", "participants": {"remote": ["Alice"]}}
+            )
+
+        self.assertIsNone(summary["meeting"])
+        self.assertIn("Unknown 1", outputs["transcript.speakers.md"])
+        self.assertTrue(any("meeting" in warning for warning in summary["name_warnings"]))
 
     def test_local_text_is_never_replaced_by_aws(self) -> None:
         """본문은 로컬 전사를 유지한다.

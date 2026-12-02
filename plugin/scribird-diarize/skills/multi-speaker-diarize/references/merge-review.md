@@ -14,6 +14,11 @@
 `me`도 승인받아 분석했다면 `--aws-me`를 함께 넘긴다. 이름을 아직 확정하지 못한 감지
 화자는 `Unknown 1`부터 표시된다.
 
+배치 준비 2단계에서 회의나 참석자를 정했다면, `matches` 없이 `meeting`과 `participants`만 든
+`speaker-names.json`을 먼저 만든다. 첫 병합부터 `--speaker-names`로 넘기면 결과에 어느 회의인지
+남고, 리포트가 인원 차이를 처음부터 보여준다. 구조는
+[speaker-name-matching.md](speaker-name-matching.md)의 로컬 계획 파일을 따른다.
+
 | 산출물 | 내용 |
 |---|---|
 | `transcript.speakers.md` | 세분화된 회의록. 본문은 로컬 전사, 차이는 각주 |
@@ -22,13 +27,13 @@
 
 ## 2. 필요할 때 실제 이름을 매칭한다
 
-사용자가 참석자 이름을 제공했거나 실제 이름을 붙이려면 먼저
-[speaker-name-matching.md](speaker-name-matching.md)를 읽는다. 직접 자기소개나 한
-사람에게만 맞는 1인칭 역할·소속 진술처럼 화자 본인을 가리키는 근거를 사용한다.
-근거가 약한 후보, 다른 사람이 이름을 부른 문장, 참석자 순서, AWS 라벨 순서,
-발화량만으로 이름을 확정하지 않는다.
+캘린더나 사용자에게서 참석자 이름을 받았거나 실제 이름을 붙이려면 먼저
+[speaker-name-matching.md](speaker-name-matching.md)를 읽는다. 자기소개, 한 사람에게만 맞는
+1인칭 역할·소속 진술, 두 장면 이상 반복된 호명-응답처럼 화자 본인을 가리키는 근거를 쓴다.
+한 장면뿐인 호명-응답, 소거법, 캘린더 초대 여부는 후보까지만 쓴다. 참석자 순서, AWS 라벨
+순서, 발화량은 근거가 아니다.
 
-세션 폴더에 `speaker-names.json`을 만든 뒤 같은 AWS 결과로 다시 병합한다.
+세션 폴더의 `speaker-names.json`에 매칭을 채운 뒤 같은 AWS 결과로 다시 병합한다.
 
 ```bash
 /usr/bin/python3 "$SKILL_DIR/scripts/merge_speakers.py" \
