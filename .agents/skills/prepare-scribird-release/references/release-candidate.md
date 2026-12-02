@@ -34,6 +34,8 @@ Keep these values consistent:
 - Independently versioned plugin manifests and their marketplace entries when that
   plugin changes; preserve agent-specific build metadata and unrelated pins.
 
-Set the two bundle fields with `plutil` and inspect the resulting diff. A version-only commit follows
+Edit only the two bundle values in `Resources/Info.plist`, then confirm them with
+`plutil -lint` and `plutil -extract`. `plutil -replace` rewrites the whole file,
+dropping its comments and reordering keys, so the diff must stay at those two lines. A version-only commit follows
 the repository convention `chore: bump version to X.Y.Z`. Keep the version fixed
 across retries unless the existing published state requires a new release.
