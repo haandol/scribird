@@ -7,8 +7,9 @@ release remains valid; another routine permission question is not required.
 
 Follow the repository's allowed branch path. When a PR/review is required, push the
 candidate branch, create or reuse the PR, satisfy the required checks/reviews and
-merge normally. Otherwise push through the allowed branch path. Never use an
-administrator bypass, force push, disabled hook or weakened protection.
+merge normally. Otherwise push through the allowed branch path. Run every branch
+and tag push with `scripts/container-push.sh`, never from the macOS host. Never use
+an administrator bypass, force push, disabled hook or weakened protection.
 
 Verify the merged/pushed commit contains the intended source and versions. Wait
 for CI on that exact commit to finish successfully, then create and push an

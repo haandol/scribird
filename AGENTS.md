@@ -294,8 +294,8 @@ by measurement, and breaking it reintroduces a bug that is hard to notice.
 - `bash scripts/check-swift-tests.sh`: run the Swift suite without real default-device
   switches, retaining selector assertions and measured audio regressions. Arguments
   are forwarded to `swift test`; a full run already builds the app and covers the audio harness.
-- `bash scripts/check-python-tests.sh`: run MCP, plugin and Qwen worker tests with
-  frozen dependencies. Qwen uses a separate `build/qwen-test-venv` with only the test
+- `bash scripts/check-python-tests.sh`: run MCP, plugin, agent-harness and Qwen worker
+  tests with frozen dependencies. Qwen uses a separate `build/qwen-test-venv` with only the test
   dependency group; the full inference environment stays available.
 - `bash scripts/check-audio-regressions.sh`: run the measured AirPods 24/48 kHz,
   stereo-channel, input-clock and decoded-recording regression harness without hardware.
@@ -428,6 +428,16 @@ they live.
 
 One logical change per commit. The exception is an ADR change and the code implementing it,
 which belong in the same commit.
+
+**Push only through the Git container.** When the user asks for a push, run it from the
+primary clone with `scripts/container-push.sh <git push arguments>` from the outset — for
+example `origin main`, or `origin vX.Y.Z` for a prepared release tag. It runs `git push` inside
+this repository's Git-only `.devcontainer`, starting it with the pinned devcontainers CLI when
+needed. Do not try the macOS host first or fall back to it when the container is unavailable;
+`.claude/hooks/guard-bash.py` blocks a host `git push` and Git hook bypasses. Commits, builds,
+tests and `gh` stay on the host, so commit-time hooks still run there. The container grants no
+standing push permission and does not waive repository approval or security controls: resolve
+an explicit denial before retrying, and never disable hooks or switch environments to bypass it.
 
 Pull requests use a commit-style title and a body covering Summary / Motivation /
 Verification / Impact. Include screenshots for SwiftUI changes. Never include recorded

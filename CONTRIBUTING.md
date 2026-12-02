@@ -149,7 +149,7 @@ ADR doesn't force a code change and vice versa.
 
 ```bash
 bash scripts/check-swift-tests.sh   # macOS 26+, no default-device switches
-bash scripts/check-python-tests.sh # MCP, diarization plugin and Qwen worker
+bash scripts/check-python-tests.sh # MCP, diarization plugin, agent harness, Qwen worker
 ```
 
 The Swift script forwards arguments, for example `--filter AudioRecorderTests`.
@@ -541,6 +541,26 @@ and that record is the reason the history is worth reading.
 An ADR change and the code that implements it are the exception: they belong in the *same*
 commit, because a decision that isn't yet in code and code that contradicts the decision are
 both worse than the pair landing together. See [ADR-first workflow](#adr-first-workflow).
+
+## Pushing
+
+Commit on macOS, then push from the repository's Git-only `.devcontainer`:
+
+```bash
+scripts/container-push.sh origin main      # or origin vX.Y.Z for a prepared tag
+```
+
+The script passes its arguments to `git push` inside the container for this checkout. When
+no such container is running, it starts one with the pinned `@devcontainers/cli` (the first
+run builds the Alpine image). It mounts `~/.ssh` read-only and needs no GitHub API
+credentials; `gh` stays on the host. Run it from the primary clone: a linked worktree's Git
+metadata lies outside the bind mount.
+
+Do not try the macOS host first or use it as a fallback when the container is unavailable.
+For agents, `.claude/hooks/guard-bash.py` blocks a host `git push`, `--no-verify`, `git commit
+-n` and `core.hooksPath` changes. The container does not waive repository approval or security
+controls. Resolve an explicit denial before retrying instead of disabling hooks or switching
+environments, and push only when asked to.
 
 ## Pull requests
 
